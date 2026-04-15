@@ -1,0 +1,140 @@
+services:
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Classic mode (proxy): gateway → worker → Redis → Ollama
+  #   docker compose --profile worker up -d        # run worker
+  #   docker compose --profile gateway up -d       # run gateway
+  # ─────────────────────────────────────────────────────────────────────────
+
+  redis:
+    profiles: ["worker"]
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    profiles: ["worker"]
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${WORKER_HOST_PORT:-5345}:5345"
+    environment:
+      - WORKER_MODE=server
+      - REDIS_URL=redis://redis:6379/0
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://192.168.1.218:11434}
+      - BACKEND_TYPE=${BACKEND_TYPE:-ollama}
+      - BACKEND_API_KEY=${BACKEND_API_KEY:-}
+      - WORKER_CONCURRENCY=10
+      - JOB_TTL_SECONDS=86400
+      - PORT=5345
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  gateway:
+    profiles: ["gateway"]
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    ports:
+      - "${GATEWAY_HOST_PORT:-18080}:8080"
+    environment:
+      - GATEWAY_MODE=proxy
+      - BACKEND_PROXY_URL=${BACKEND_PROXY_URL:-http://192.168.1.218:5345}
+      - POLL_INTERVAL_MS=500
+      - RETRY_BACKOFF_INIT_MS=1000
+      - RETRY_BACKOFF_MAX_MS=30000
+      - JOB_TIMEOUT_MS=1800000
+      - OPENAI_API_KEY_REQUIRED=false
+      - PORT=8080
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # Reverse mode: worker pulls tasks FROM gateway (no public IP on worker)
+  #   Gateway side (has public IP/domain):
+  #     docker compose --profile reverse-gateway up -d
+  #
+  #   Worker side (no public IP – connects outbound to gateway):
+  #     docker compose --profile reverse-worker up -d
+  #
+  # Required env vars (copy .env.example and fill in):
+  #   GATEWAY_URL   – public URL of the gateway, e.g. https://myhost.example.com:18080
+  #   WORKER_TOKEN  – shared secret (set same value on both sides)
+  #   BACKEND_BASE_URL – URL of LLM backend reachable from worker, e.g. http://127.0.0.1:1234
+  #   BACKEND_TYPE  – ollama | lm-studio | litellm | openai
+  # ─────────────────────────────────────────────────────────────────────────
+
+  reverse-gateway:
+    profiles: ["reverse-gateway"]
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    ports:
+      - "${GATEWAY_HOST_PORT:-18080}:8080"
+    environment:
+      - GATEWAY_MODE=reverse
+      - JOB_TIMEOUT_MS=1800000
+      - OPENAI_API_KEY_REQUIRED=${OPENAI_API_KEY_REQUIRED:-false}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - WORKER_TOKEN=${WORKER_TOKEN:-}
+      - PORT=8080
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  reverse-worker:
+    profiles: ["reverse-worker"]
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    network_mode: host
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${WORKER_HEALTH_PORT:-5345}:5345"
+    environment:
+      - WORKER_MODE=reverse
+      # URL of the publicly accessible gateway
+      - GATEWAY_URL=${GATEWAY_URL:-http://host.docker.internal:18080}
+      # Shared secret – must match WORKER_TOKEN on the gateway
+      - WORKER_TOKEN=${WORKER_TOKEN:-}
+      # LLM backend reachable from THIS machine
+      - BACKEND_TYPE=${BACKEND_TYPE:-lm-studio}
+      - BACKEND_BASE_URL=${BACKEND_BASE_URL:-http://host.docker.internal:1234}
+      - BACKEND_API_KEY=${BACKEND_API_KEY:-}
+      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-4}
+      - PORT=5345
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  redis_data:
