@@ -712,6 +712,11 @@ func (s *GatewayServer) handleReverseStreamingChat(w http.ResponseWriter, r *htt
 	chunksForwarded := 0
 	firstChunkAt := time.Duration(0)
 
+	// Send SSE keepalive comments every 15 s so nginx/proxies don't 504
+	// while waiting for the worker to pick up the job or load the model.
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -720,6 +725,10 @@ func (s *GatewayServer) handleReverseStreamingChat(w http.ResponseWriter, r *htt
 			s.writeSSEError(w, "timeout or client disconnected")
 			flusher.Flush()
 			return
+
+		case <-heartbeat.C:
+			fmt.Fprintf(w, ": keepalive\n\n")
+			flusher.Flush()
 
 		case chunk, ok := <-job.chunks:
 			if !ok {
