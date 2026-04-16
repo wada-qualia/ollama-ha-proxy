@@ -736,6 +736,11 @@ func (s *GatewayServer) handleReverseStreamingChat(w http.ResponseWriter, r *htt
 				return
 			}
 
+			// Seq<=0 are worker keepalive probes — don't forward to client.
+			if chunk.Seq <= 0 {
+				continue
+			}
+
 			if chunk.Error != "" {
 				log.Printf("[STREAM] error chunk job_id=%s seq=%d err=%q", job.ID, chunk.Seq, chunk.Error)
 				s.writeSSEError(w, chunk.Error)

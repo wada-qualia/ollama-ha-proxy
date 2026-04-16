@@ -252,6 +252,10 @@ func (ic *InferenceConfig) StreamResponse(
 			finishReason = "stop"
 		}
 
+		// Skip role-only / empty chunks that carry no content and are not terminal.
+		if content == "" && !done {
+			return
+		}
 		onChunk(content, done, finishReason, nil)
 
 		if done {
@@ -886,6 +890,27 @@ func (rw *ReverseWorker) processJob(ctx context.Context, job *ReverseJobPayload)
 	inferenceStart := time.Now()
 	firstTokenAt := time.Duration(0)
 
+	// Keepalive goroutine: send Seq=0 chunks to the gateway every 10 s while
+	// the model is loading, so the worker→gateway path stays warm.
+	// The gateway filters out Seq<=0 chunks and never forwards them to clients.
+	keepaliveDone := make(chan struct{})
+	firstToken := make(chan struct{}, 1)
+	go func() {
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-keepaliveDone:
+				return
+			case <-firstToken:
+				return
+			case <-ticker.C:
+				_ = sendChunk(ChunkData{Seq: 0, Delta: "", Done: false})
+			}
+		}
+	}()
+	defer close(keepaliveDone)
+
 	rw.cfg.Inference.StreamResponse(ctx, job.Model, job.Messages, job.Options,
 		func(delta string, done bool, finishReason string, err error) {
 			if streamErr != nil {
@@ -911,6 +936,10 @@ func (rw *ReverseWorker) processJob(ctx context.Context, job *ReverseJobPayload)
 			if seq == 1 {
 				firstTokenAt = time.Since(inferenceStart)
 				log.Printf("[INFERENCE] first token job_id=%s ttft=%s", job.JobID, firstTokenAt.Round(time.Millisecond))
+				select {
+				case firstToken <- struct{}{}:
+				default:
+				}
 			}
 
 			chunk := ChunkData{
