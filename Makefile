@@ -15,6 +15,8 @@ endif
 
 .PHONY: gateway-build gateway-up gateway-down gateway-logs gateway-restart \
         worker-build worker-up worker-down worker-logs worker-restart \
+        reverse-gateway-build reverse-gateway-up reverse-gateway-down reverse-gateway-logs reverse-gateway-restart \
+        reverse-worker-build reverse-worker-up reverse-worker-down reverse-worker-logs reverse-worker-restart \
         local-up local-down local-logs clean \
         test-stream test-non-stream test-models test-stats health-gateway \
         uv-run-examples uv-run-openai help
@@ -52,6 +54,34 @@ worker-logs: ## Follow logs of the worker container
 	docker compose -f $(COMPOSE_FILE) --profile worker logs -f worker
 
 worker-restart: worker-down worker-up ## Restart the worker container
+
+reverse-gateway-build: ## Build Docker image for the reverse-gateway service
+	docker compose -f $(COMPOSE_FILE) --profile reverse-gateway build reverse-gateway
+
+reverse-gateway-up: ## Start the reverse-gateway container in detached mode
+	docker compose -f $(COMPOSE_FILE) --profile reverse-gateway up -d reverse-gateway
+
+reverse-gateway-down: ## Stop and remove the reverse-gateway container
+	docker compose -f $(COMPOSE_FILE) --profile reverse-gateway down
+
+reverse-gateway-logs: ## Follow logs of the reverse-gateway container
+	docker compose -f $(COMPOSE_FILE) --profile reverse-gateway logs -f reverse-gateway
+
+reverse-gateway-restart: reverse-gateway-down reverse-gateway-up ## Restart the reverse-gateway container
+
+reverse-worker-build: ## Build Docker image for the reverse-worker service
+	docker compose -f $(COMPOSE_FILE) --profile reverse-worker build reverse-worker
+
+reverse-worker-up: ## Start the reverse-worker container in detached mode
+	docker compose -f $(COMPOSE_FILE) --profile reverse-worker up -d reverse-worker
+
+reverse-worker-down: ## Stop and remove the reverse-worker container
+	docker compose -f $(COMPOSE_FILE) --profile reverse-worker down
+
+reverse-worker-logs: ## Follow logs of the reverse-worker container
+	docker compose -f $(COMPOSE_FILE) --profile reverse-worker logs -f reverse-worker
+
+reverse-worker-restart: reverse-worker-down reverse-worker-up ## Restart the reverse-worker container
 
 local-up: ## Start all services (gateway + worker) in detached mode
 	docker compose -f $(COMPOSE_FILE) --profile gateway --profile worker up -d

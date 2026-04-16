@@ -254,7 +254,7 @@ func (ic *InferenceConfig) StreamResponse(
 
 		// Skip role-only / empty chunks that carry no content and are not terminal.
 		if content == "" && !done {
-			return
+			continue
 		}
 		onChunk(content, done, finishReason, nil)
 
@@ -905,7 +905,10 @@ func (rw *ReverseWorker) processJob(ctx context.Context, job *ReverseJobPayload)
 			case <-firstToken:
 				return
 			case <-ticker.C:
-				_ = sendChunk(ChunkData{Seq: 0, Delta: "", Done: false})
+				if err := sendChunk(ChunkData{Seq: 0, Delta: "", Done: false}); err != nil {
+					// Gateway rejected keepalive (job gone) — stop immediately.
+					return
+				}
 			}
 		}
 	}()
